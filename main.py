@@ -17,7 +17,7 @@ from telegram.ext import (
 # TRIBEX WORLD STRATEGY BOT
 # ==============================
 
-BOT_TOKEN = os.getenv("BOT_TOKEN")
+BOT_TOKEN = os.getenv("8998911385:AAGsBY6XFtUbN9ZzoHxZDWgfpbPJOK8a61E")
 CHANNEL_ID = os.getenv("CHANNEL_ID")
 
 DB_NAME = "tribex.db"
