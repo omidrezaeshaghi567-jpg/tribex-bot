@@ -144,6 +144,16 @@ def country_id(cid):
 
 def money(x): return f"{x:,.1f} میلیون"
 
+def make_tag(name, db):
+    """Return a unique 4-character country tag, including for non-Latin names."""
+    base=re.sub(r"[^A-Z0-9]", "", name.upper())[:3]
+    for _ in range(100):
+        tag=(base[:2] if base else "WW") + random.choice("ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789") + random.choice("ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789")
+        tag=tag[:4]
+        if not db.execute("SELECT 1 FROM countries WHERE tag=?",(tag,)).fetchone():
+            return tag
+    raise RuntimeError("Could not allocate a unique country tag")
+
 def kb(rows):
     return InlineKeyboardMarkup([[InlineKeyboardButton(t,callback_data=d) for t,d in row] for row in rows])
 
@@ -235,10 +245,10 @@ async def callback(update:Update,context:ContextTypes.DEFAULT_TYPE):
         region=data.split(":",1)[1]
         if region not in REGIONS: return
         name=context.user_data["new_name"]; pop,gdp,res,ind,infra=REGIONS[region]
-        tag=re.sub(r"[^A-Z0-9]","",name.upper())[:4] or "WWW"
         with conn() as db:
-            if db.execute("SELECT 1 FROM countries WHERE name=? COLLATE NOCASE OR tag=?",(name,tag)).fetchone():
-                await q.message.reply_text("نام یا تگ تکراری است؛ /start را بزن و نام دیگری انتخاب کن."); context.user_data.clear(); return
+            if db.execute("SELECT 1 FROM countries WHERE name=? COLLATE NOCASE",(name,)).fetchone():
+                await q.message.reply_text("نام کشور تکراری است؛ /start را بزن و نام دیگری انتخاب کن."); context.user_data.clear(); return
+            tag=make_tag(name,db)
             cur=db.execute("""INSERT INTO countries(owner,name,tag,ancient,leader,region,flag,population,gdp,treasury,income,expenses,resources,industry,infrastructure,readiness,happiness,created)
               VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
               (uid,name,tag,context.user_data["ancient"],context.user_data["leader"],region,random.choice(FLAGS),pop,gdp,gdp*.015,gdp*.002,gdp*.001,res,ind,infra,50,60,time.time()))
@@ -270,8 +280,9 @@ async def callback(update:Update,context:ContextTypes.DEFAULT_TYPE):
             db.execute("UPDATE inventory SET reserved=reserved+? WHERE country_id=? AND item=?",(qty,c["id"],item))
         await q.message.reply_text("موجودی دفاعی رزرو شد. پس از ثبت پاسخ، داوری آماری انجام می‌شود."); return
 
-    if data.startswith("adm_"):
-        if uid not in ADMIN_IDS: await q.message.reply_text("دسترسی مجاز نیست."); return
+    if data.startswith(("adm_", "annok:", "annno:", "warok:", "warno:")):
+        if uid not in ADMIN_IDS:
+            await q.message.reply_text("دسترسی مجاز نیست."); return
         await admin_action(q,context,data); return
     if data=="country":
         if c: await q.message.reply_text(country_report(c),reply_markup=menu())
@@ -282,9 +293,19 @@ async def callback(update:Update,context:ContextTypes.DEFAULT_TYPE):
           reply_markup=kb([[("پرداخت مالیات/افزایش درآمد","tax"),("درخواست وام","loan")],[("یک روز اقتصادی","tick")],[("بازگشت","home")]]))
     elif data=="tax":
         if not c:return
-        with conn() as db: db.execute("UPDATE countries SET treasury=treasury+income*.25,gdp=gdp*1.001 WHERE id=?",(c["id"],))
+        key=f"tax_claim_{c['id']}"; last=float(setting(key,"0"))
+        if time.time()-last < 86400:
+            await q.message.reply_text("مالیات بازی فقط هر ۲۴ ساعت یک‌بار قابل دریافت است.",reply_markup=menu()); return
+        with conn() as db:
+            db.execute("UPDATE countries SET treasury=treasury+income*.25,gdp=gdp*1.001 WHERE id=?",(c["id"],))
+            db.execute("INSERT INTO settings(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",(key,str(time.time())))
         await q.message.reply_text("درآمد مالیاتی دوره‌ای به خزانه افزوده شد؛ رشد اقتصادی اندک اعمال شد.",reply_markup=menu())
     elif data=="tick":
+        key=f"manual_tick_{c['id']}"; last=float(setting(key,"0"))
+        if time.time()-last < 3600:
+            await q.message.reply_text("هر کشور فقط هر یک ساعت یک‌بار می‌تواند روز اقتصادی دستی اجرا کند.",reply_markup=menu()); return
+        with conn() as db:
+            db.execute("INSERT INTO settings(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",(key,str(time.time())))
         await advance_one(c["id"]); await q.message.reply_text("یک روز اقتصادی اجرا شد.",reply_markup=menu())
     elif data=="loan":
         context.user_data["state"]="loan_amount"; await q.message.reply_text("مبلغ وام اضطراری را به میلیون وارد کن (حداکثر ۵۰۰۰):")
@@ -295,7 +316,10 @@ async def callback(update:Update,context:ContextTypes.DEFAULT_TYPE):
         await q.message.reply_text("پروژه‌های عمومی؛ هزینه از خزانه کسر و شاخص زیرساخت/رشد به‌روز می‌شود.",reply_markup=kb(rows+[[("بازگشت","home")]]))
     elif data.startswith("build:"):
         if not c:return
-        k=data.split(":")[1]; n,cost,boost=INFRA[k]
+        k=data.split(":",1)[1]
+        if k not in INFRA:
+            await q.message.reply_text("پروژه نامعتبر است."); return
+        n,cost,boost=INFRA[k]
         if c["treasury"]<cost: await q.message.reply_text("خزانه کافی نیست."); return
         with conn() as db:
             db.execute("UPDATE countries SET treasury=treasury-?,infrastructure=min(100,infrastructure+?),happiness=min(100,happiness+1),gdp=gdp*1.002 WHERE id=?",(cost,boost,c["id"]))
@@ -307,7 +331,10 @@ async def callback(update:Update,context:ContextTypes.DEFAULT_TYPE):
         await q.message.reply_text("کارخانه‌ها مستقل‌اند؛ هرکدام فقط گروه کالای خودش را تولید می‌کند. سقف و فاصله ساخت از لحظه خرید محاسبه می‌شود.",reply_markup=kb(rows+[[("بازگشت","home")]]))
     elif data.startswith("factory:"):
         if not c:return
-        k=data.split(":")[1]; now=time.time(); limit=int(setting("factory_limit","6")); cooldown=int(setting("factory_cooldown","24"))*3600
+        k=data.split(":",1)[1]
+        if k not in ASSETS:
+            await q.message.reply_text("نوع کارخانه نامعتبر است."); return
+        now=time.time(); limit=int(setting("factory_limit","6")); cooldown=int(setting("factory_cooldown","24"))*3600
         with conn() as db:
             fs=db.execute("SELECT * FROM factories WHERE country_id=?",(c["id"],)).fetchall()
             last=max([x["last_built"] for x in fs],default=0)
@@ -643,6 +670,17 @@ async def broadcast_cmd(update,context):
         except: pass
     await update.message.reply_text(f"ارسال به {sent} کاربر انجام شد.")
 
+async def hourly_world(context: ContextTypes.DEFAULT_TYPE):
+    """Advance each country's game economy once per real hour."""
+    with conn() as db:
+        ids=[r["id"] for r in db.execute("SELECT id FROM countries").fetchall()]
+    for cid in ids:
+        try:
+            await advance_one(cid)
+        except Exception:
+            log.exception("Hourly update failed for country_id=%s", cid)
+
+
 async def error_handler(update,context):
     log.exception("Bot error",exc_info=context.error)
     if update and update.effective_message:
@@ -652,6 +690,9 @@ def main():
     if not TOKEN: raise RuntimeError("BOT_TOKEN is missing. Set it in hosting Environment.")
     init_db()
     app=Application.builder().token(TOKEN).build()
+    if app.job_queue is None:
+        raise RuntimeError("JobQueue unavailable. Install requirements.txt with the job-queue extra.")
+    app.job_queue.run_repeating(hourly_world, interval=3600, first=3600, name="www-hourly-world")
     for cmd,fn in [("start",start),("help",help_cmd),("admin",admin_cmd),("advance",advance_cmd),
       ("set",set_cmd),("sell",sell_cmd),("buy",buy_cmd),("defend",defend_cmd),("pact",pact_cmd),
       ("pactaccept",pactaccept_cmd),("clubcreate",clubcreate_cmd),("clubjoin",clubjoin_cmd),
