@@ -8,10 +8,10 @@ from datetime import datetime, timezone, timedelta
 from telegram import Update, InlineKeyboardButton, InlineKeyboardMarkup
 from telegram.ext import Application, CommandHandler, CallbackQueryHandler, MessageHandler, ContextTypes, filters
 
-TOKEN = os.getenv("8998911385:AAGsBY6XFtUbN9ZzoHxZDWgfpbPJOK8a61E", "").strip()
-ADMIN_IDS = {int(x) for x in re.split(r"[,;\s]+", os.getenv("8831703563", os.getenv("8831703563", ""))) if x.lstrip("-").isdigit()}
+TOKEN = os.getenv("BOT_TOKEN", "").strip()
+ADMIN_IDS = {int(x) for x in re.split(r"[,;\s]+", os.getenv("ADMIN_IDS", os.getenv("ADMIN_ID", ""))) if x.lstrip("-").isdigit()}
 DB_PATH = os.getenv("WWW_DB_PATH", os.getenv("DATABASE_PATH", "www_world.sqlite3"))
-CHANNEL_ID = os.getenv("-1005914743237", "").strip()
+CHANNEL_ID = os.getenv("CHANNEL_ID", "").strip()
 DEFAULT_DEFENCE_HOURS = int(os.getenv("DEFENCE_HOURS", "24"))
 FACTORY_LIMIT = int(os.getenv("FACTORY_LIMIT", "6"))
 FACTORY_COOLDOWN_HOURS = int(os.getenv("FACTORY_COOLDOWN_HOURS", "24"))
